@@ -1,6 +1,6 @@
 {
   "name": "today-sky",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "main": "desktop/main.cjs",
   "engines": {

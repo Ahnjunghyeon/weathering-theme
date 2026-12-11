@@ -158,10 +158,41 @@ namespace TodaySky
         private static IntPtr savedHandle;
         private static Policy saved;
         internal static IntPtr TaskbarWindow() { return FindWindow("Shell_TrayWnd",null); }
-        internal static bool DesktopVisible() {
-            var text=new System.Text.StringBuilder(80);
-            GetClassName(GetForegroundWindow(),text,text.Capacity);
-            return text.ToString()=="Progman" || text.ToString()=="WorkerW";
+        private delegate bool EnumWindowsCallback(IntPtr window, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect bounds);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out uint value, int size);
+        private const uint CloakedAttribute = 14;
+
+        private static string WindowClass(IntPtr window)
+        {
+            var text = new System.Text.StringBuilder(80);
+            GetClassName(window, text, text.Capacity);
+            return text.ToString();
+        }
+
+        internal static bool DesktopVisible(IntPtr weatherWindow)
+        {
+            string foreground = WindowClass(GetForegroundWindow());
+            if (foreground != "Progman" && foreground != "WorkerW") return false;
+
+            Rectangle desktop = Screen.PrimaryScreen.WorkingArea;
+            return EnumWindows(delegate(IntPtr window, IntPtr unused)
+            {
+                if (window == weatherWindow || !IsWindowVisible(window) || IsIconic(window))
+                    return true;
+                NativeRect bounds;
+                if (!GetWindowRect(window, out bounds) ||
+                    !desktop.IntersectsWith(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom)))
+                    return true;
+                string name = WindowClass(window);
+                if (name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd")
+                    return true;
+                uint cloaked;
+                return DwmGetWindowAttribute(window, CloakedAttribute, out cloaked, sizeof(uint)) == 0 && cloaked != 0;
+            }, IntPtr.Zero);
         }
         private static bool PolicyIO(IntPtr h,ref Policy value,bool write) {
             int size=Marshal.SizeOf(typeof(Policy));
@@ -372,7 +403,7 @@ namespace TodaySky
                     }
                     if(DateTime.UtcNow>=nextCheck){
                         nextCheck=DateTime.UtcNow.AddMilliseconds(240);
-                        desktop=Shell.DesktopVisible();
+                        desktop=active && !paused && Shell.DesktopVisible(overlay.Handle);
                         bool max=Shell.IsZoomed(Shell.GetForegroundWindow());
                         if(active && glass && (max!=lastMax || Shell.TaskbarWindow()!=previousTaskbar || (legacy && DateTime.UtcNow >= nextMaterial))) {
                             string previous=material;
@@ -393,7 +424,7 @@ namespace TodaySky
                     }
                     bool draw=active && desktop && !paused && (rain||DateTime.UtcNow<overlay.MeteorUntil);
                     tick.Interval=draw?50:180;
-                    if(draw){
+                    if(draw && Shell.DesktopVisible(overlay.Handle)){
                         overlay.Bounds=Screen.PrimaryScreen.WorkingArea;
                         if(!overlay.Visible)overlay.Show();
                         overlay.Invalidate();
